@@ -54,6 +54,11 @@ struct ClientConfig {
     int nameTags = TAGS_ALL;          // over the players' heads: name, health and armour; the bars alone (#219); nothing
     bool gps = true;                  // the road route to the map target on the radar while driving
 
+    // [phone]: this copy's picture and touches go through SA-PHONE.exe (shared/lib/phone)
+    int phonePort = 0;                // 0: no phone
+    int phoneRole = 0;                // 1: the phone plays this copy
+    int phoneWidth = 1280, phoneHeight = 720;
+
     // [voice]
     bool voiceEnabled = true;
     int voiceKey = 0x42;              // VK_B, push to talk

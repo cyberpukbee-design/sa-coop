@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<title>Геймпад для телефона</title>
+<meta name="claude:search" content="A touch gamepad for a phone browser, in Russian. The player drives a small top-down street scene with an on-screen stick, a look area and buttons that change between walking and driving. Dark translucent controls over a sunset city. Also known as a virtual controller or on-screen joystick.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<style>
+:root{color-scheme:dark;--u:min(1vh,.72vw);--ink:#fff6e6;--hot:#ff9d3c;--op:.62;
+--l:max(14px,env(safe-area-inset-left,0px));--r:max(14px,env(safe-area-inset-right,0px));--t:max(10px,env(safe-area-inset-top,0px));--b:max(14px,env(safe-area-inset-bottom,0px))}
+@media(orientation:portrait){:root{--u:min(.62vh,.86vw)}}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none;background:#17110f;color:var(--ink);font:600 15px/1.35 "Roboto Condensed","Arial Narrow",system-ui,sans-serif}
+body,button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#v,#c{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+@media(orientation:portrait){#v{height:auto;aspect-ratio:16/9;top:var(--t)}}
+#pad{position:fixed;inset:0;touch-action:none}
+#pad button{position:absolute;display:grid;place-items:center;border:2px solid #fff6e6a8;border-radius:50%;background:#1d1512b8;color:var(--ink);font:inherit;font-size:max(13px,calc(var(--u)*3.3));opacity:var(--op);touch-action:none;padding:0;text-shadow:0 1px 2px #000}
+#pad button.on{background:var(--hot);border-color:#fff;color:#22130a;text-shadow:none;opacity:1}
+#pad button.pill{border-radius:99px;font-size:13px}
+#pad button[hidden]{display:none}
+#base,#nub{position:absolute;border-radius:50%;pointer-events:none;opacity:var(--op)}
+#base{width:calc(var(--u)*34);height:calc(var(--u)*34);margin:calc(var(--u)*-17);border:2px solid #fff6e6a8;background:#1d15128c}
+#nub{width:calc(var(--u)*15);height:calc(var(--u)*15);margin:calc(var(--u)*-7.5);background:var(--ink)}
+#stat{position:fixed;left:50%;bottom:var(--b);transform:translateX(-50%);font-size:13px;text-shadow:0 1px 3px #000;pointer-events:none;width:max-content;max-width:88vw;text-align:center}
+.sheet{position:fixed;inset:0;display:grid;place-items:center;background:#17110fd9;padding:16px;overflow:auto}
+.sheet[hidden]{display:none}
+.sheet form,.sheet div.box{width:min(400px,100%);display:grid;gap:12px}
+h1{font-size:26px;line-height:1.1;margin:0}p{margin:0;font-weight:400;font-size:16px}
+.sheet input[type=text],.sheet select,.sheet button{width:100%;min-height:46px;font:inherit;font-size:17px;border-radius:10px;border:2px solid #fff6e680;background:#2a1f1a;color:var(--ink);padding:0 14px}
+.sheet button{background:var(--hot);color:#22130a;border:0}
+.sheet button.two{background:#3a2b24;color:var(--ink)}
+.sheet label{display:grid;gap:4px}input[type=range]{width:100%;height:32px;accent-color:var(--hot)}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+</style></head><body>
+<canvas id="c" hidden></canvas><video id="v" playsinline muted autoplay></video>
+<div id="pad"><div id="base"></div><div id="nub"></div></div>
+<div id="stat" role="status"></div>
+<div class="sheet" id="join" hidden><form id="f"><h1>Подключение к ПК</h1><p id="msg">Введите код из окна программы на компьютере.</p>
+<input type="text" id="pin" inputmode="numeric" autocomplete="off" maxlength="6" aria-label="Код из 6 цифр" placeholder="6 цифр"><button id="go">Играть</button></form></div>
+<div class="sheet" id="menu" hidden><div class="box"><h1>Настройки</h1>
+<label for="sens">Скорость камеры<input type="range" id="sens" min="0.4" max="3" step="0.1"></label>
+<label for="op">Заметность кнопок<input type="range" id="op" min="0.25" max="1" step="0.05"></label>
+<label for="lay">Набор кнопок<select id="lay"><option value="auto">Сам меняется в машине</option><option value="foot">Всегда пешком</option><option value="car">Всегда за рулём</option></select></label>
+<button id="full" type="button" class="two">На весь экран</button><button id="close" type="button">Вернуться в игру</button></div></div>
+<script>window.SERVER=false/*SERVER*/</script>
+<script>{
+const $=i=>document.getElementById(i),pad=$('pad'),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+// Bit order is CControllerState's, after the four stick axes.
+const B={L1:0,L2:1,R1:2,R2:3,Up:4,Down:5,Left:6,Right:7,Start:8,Select:9,Square:10,Triangle:11,Cross:12,Circle:13,L3:14,R3:15,Lean:16};
+// x and y are offsets from the named corner, d the size, all in --u; look: dragging also turns the camera; lock: tap holds it.
+const foot=[
+ {t:'Огонь',b:'Circle',c:'br',x:31,y:19,d:19,look:1},{t:'Бег',b:'Cross',c:'br',x:4,y:4,d:21},
+ {t:'Прыжок',b:'Square',c:'br',x:29,y:1,d:16},{t:'Прицел',b:'R1',c:'br',x:7,y:29,d:17,look:1,lock:1},
+ {t:'Машина',b:'Triangle',c:'br',x:4,y:50,d:17},{t:'Присед',b:'L3',c:'br',x:50,y:3,d:15},
+ {t:'◀ оружие',b:'L2',c:'tr',x:26,y:1,w:20,p:1},{t:'оружие ▶',b:'R2',c:'tr',x:4,y:1,w:20,p:1}];
+const car=[
+ {t:'Газ',b:'Cross',c:'br',x:4,y:4,d:23},{t:'Тормоз',b:'Square',c:'br',x:31,y:2,d:19},
+ {t:'Ручник',b:'R1',c:'br',x:28,y:25,d:17},{t:'Огонь',b:'Circle',c:'br',x:6,y:31,d:17},
+ {t:'Выйти',b:'Triangle',c:'br',x:4,y:51,d:17},{t:'Гудок',b:'L3',c:'br',x:53,y:3,d:15},
+ {t:'◀ взгляд',b:'L2',c:'tr',x:26,y:1,w:20,p:1},{t:'взгляд ▶',b:'R2',c:'tr',x:4,y:1,w:20,p:1},
+ {t:'Радио',b:'Up',c:'tr',x:26,y:13,w:20,p:1},{t:'Работа',b:'R3',c:'tr',x:4,y:13,w:20,p:1},
+ {t:'Прицел',b:'Lean',c:'br',x:27,y:45,d:15,look:1,lock:1}];
+const menu=[{t:'Выбрать',b:'Cross',c:'br',x:4,y:6,d:22},{t:'Назад',b:'Triangle',c:'br',x:30,y:6,d:18},
+ {t:'▲',b:'Up',c:'bl',x:18,y:38,d:17},{t:'▼',b:'Down',c:'bl',x:18,y:2,d:17},{t:'◀',b:'Left',c:'bl',x:0,y:20,d:17},{t:'▶',b:'Right',c:'bl',x:36,y:20,d:17}];
+const both=[{t:'Меню',menu:1,c:'tl',x:0,y:1,w:17,p:1},{t:'Пауза',b:'Start',c:'tl',x:19,y:1,w:17,p:1},{t:'Вид',b:'Select',c:'tl',x:38,y:1,w:14,p:1},
+ {t:'Да',b:'Right',c:'tl',x:0,y:13,w:17,p:1},{t:'Нет',b:'Left',c:'tl',x:19,y:13,w:17,p:1}];
+
+const S={lx:0,ly:0,held:new Map(),locked:new Set(),lookX:0,lookY:0};
+const buttons=()=>{let m=0;for(const b of S.held.values())m|=1<<B[b];for(const b of S.locked)m|=1<<B[b];return m};
+let cfg={sens:1.2,op:.62,lay:'auto'};try{Object.assign(cfg,JSON.parse(localStorage.getItem('sa-pad')||'{}'))}catch{}
+let vehicle=false,inMenu=false,layout='';
+const px=n=>`calc(var(--u)*${n})`;
+function make(k){const e=document.createElement('button');e.type='button';e.textContent=k.t;if(k.p)e.className='pill';
+ const h=k.c[1]=='r'?['right','--r']:['left','--l'],v=k.c[0]=='b'?['bottom','--b']:['top','--t'];
+ e.style[h[0]]=`calc(var(${h[1]}) + ${px(k.x)})`;
+ if(k.p){e.style.width=px(k.w);e.style.height='max(34px,'+px(10)+')';e.style[v[0]]=k.y>5?`calc(var(${v[1]}) + max(40px,${px(k.y)}))`:`var(${v[1]})`}
+ else{e.style.width=e.style.height=px(k.d);e.style[v[0]]=`calc(var(${v[1]}) + ${px(k.y)})`}
+ let last=null,since=0;
+ e.addEventListener('pointerdown',ev=>{ev.preventDefault();ev.stopPropagation();e.setPointerCapture(ev.pointerId);last=[ev.clientX,ev.clientY];
+  if(k.menu)return;
+  if(k.lock){S.locked.has(k.b)?S.locked.delete(k.b):S.locked.add(k.b);e.classList.toggle('on',S.locked.has(k.b))}
+  else{since=performance.now();S.held.set(ev.pointerId,k.b);e.classList.add('on')}
+  navigator.vibrate?.(8);send(true)});
+ e.addEventListener('pointermove',ev=>{if(k.look&&last&&e.hasPointerCapture(ev.pointerId)){look(ev.clientX-last[0],ev.clientY-last[1]);last=[ev.clientX,ev.clientY]}});
+ const drop=id=>{if(S.held.delete(id)){e.classList.remove('on');send(true)}};
+ const up=ev=>{last=null;const id=ev.pointerId,left=80-(performance.now()-since);left>0?setTimeout(drop,left,id):drop(id)};
+ e.addEventListener('pointerup',up);e.addEventListener('pointercancel',up);e.addEventListener('lostpointercapture',up);
+ if(k.menu)e.addEventListener('click',()=>{release();$('menu').hidden=false});
+ e.oncontextmenu=ev=>ev.preventDefault();return e}
+function setLayout(){const n=inMenu?'menu':cfg.lay=='auto'?(vehicle?'car':'foot'):cfg.lay;if(n==layout)return;layout=n;
+ S.held.clear();S.locked.clear();pad.querySelectorAll('button').forEach(b=>b.remove());pad.append(...(n=='menu'?[both[0],...menu]:[...both,...(n=='car'?car:foot)]).map(make));send(true)}
+const setVehicle=v=>{if(v!=vehicle){vehicle=v;setLayout()}};
+// bits from SA-PHONE: 1 in a vehicle, 2 the game's menu, 4 no picture yet, 8 the PC's picture before our player is in
+function onState(f){if(inMenu!=!!(f&2)||vehicle!=!!(f&1)){inMenu=!!(f&2);vehicle=!!(f&1);setLayout()}
+ $('stat').textContent=f&4?'Жду запуска игры на компьютере':f&8?'Это экран ПК. Ваш игрок ещё не в игре':''}
+function look(dx,dy){S.lookX=(S.lookX+Math.round(dx*10*cfg.sens))|0;S.lookY=(S.lookY+Math.round(dy*10*cfg.sens))|0}
+
+// Left 45%: a stick that appears under the finger. The rest: camera.
+let stick=null,cam=null;
+const R=()=>pad.querySelector('#base').offsetWidth/2;
+function draw(x,y,nx,ny){$('base').style.left=x+'px';$('base').style.top=y+'px';$('nub').style.left=nx+'px';$('nub').style.top=ny+'px'}
+function rest(){const r=R(),x=r+26,y=innerHeight-r-26;draw(x,y,x,y)}
+pad.addEventListener('pointerdown',e=>{e.preventDefault();try{pad.setPointerCapture(e.pointerId)}catch{}
+ if(e.clientX<innerWidth*.45){if(!stick){stick={id:e.pointerId,x:e.clientX,y:e.clientY};draw(stick.x,stick.y,stick.x,stick.y)}}
+ else if(!cam)cam={id:e.pointerId,x:e.clientX,y:e.clientY}});
+pad.addEventListener('pointermove',e=>{
+ if(stick?.id==e.pointerId){const r=R(),dx=e.clientX-stick.x,dy=e.clientY-stick.y,d=Math.hypot(dx,dy),k=d>r?r/d:1,m=Math.min(1,d/r);
+  const g=m<.12?0:(m-.12)/.88/(m||1);S.lx=Math.round(clamp(dx*k/r*g,-1,1)*127);S.ly=Math.round(clamp(dy*k/r*g,-1,1)*127);
+  draw(stick.x,stick.y,stick.x+dx*k,stick.y+dy*k)}
+ else if(cam?.id==e.pointerId){look(e.clientX-cam.x,e.clientY-cam.y);cam.x=e.clientX;cam.y=e.clientY}});
+const lift=e=>{if(stick?.id==e.pointerId){stick=null;S.lx=S.ly=0;rest();send(true)}if(cam?.id==e.pointerId)cam=null};
+for(const n of['pointerup','pointercancel','lostpointercapture'])pad.addEventListener(n,lift);
+function release(){stick=cam=null;S.lx=S.ly=0;S.held.clear();S.locked.clear();pad.querySelectorAll('.on').forEach(b=>b.classList.remove('on'));rest();send(true)}
+addEventListener('blur',release);document.addEventListener('visibilitychange',()=>{document.hidden?release():$('v').play?.().catch(()=>{})});
+addEventListener('resize',rest);addEventListener('contextmenu',e=>e.preventDefault());
+
+// 24 bytes: seq u32, buttons u32, lx ly rx ry i16, lookX lookY i32 (totals, so a lost packet loses no turn)
+let dc=null,seq=0,prev='',sentAt=0;
+function send(now){if(dc?.readyState!='open')return;const m=buttons(),k=[m,S.lx,S.ly,S.lookX,S.lookY].join(),t=performance.now();
+ if(!now&&k==prev&&t-sentAt<100)return;prev=k;sentAt=t;
+ const d=new DataView(new ArrayBuffer(24));d.setUint32(0,++seq,true);d.setUint32(4,m,true);d.setInt16(8,S.lx,true);d.setInt16(10,S.ly,true);d.setInt32(16,S.lookX,true);d.setInt32(20,S.lookY,true);dc.send(d.buffer)}
+setInterval(send,16,false);
+
+$('sens').value=cfg.sens;$('op').value=cfg.op;$('lay').value=cfg.lay;
+const apply=()=>{cfg={sens:+$('sens').value,op:+$('op').value,lay:$('lay').value};document.documentElement.style.setProperty('--op',cfg.op);setLayout();try{localStorage.setItem('sa-pad',JSON.stringify(cfg))}catch{}};
+for(const i of['sens','op','lay'])$(i).addEventListener('input',apply);
+$('close').onclick=()=>$('menu').hidden=true;
+async function full(){try{await document.documentElement.requestFullscreen({navigationUI:'hide'});await screen.orientation.lock('landscape')}catch{}}
+$('full').onclick=()=>{full();$('menu').hidden=true};
+apply();rest();
+
+if(window.SERVER){
+ let pc=null,pin=location.hash.slice(1),timer=0;history.replaceState(null,'',location.pathname);
+ const ask=t=>{$('msg').textContent=t;$('join').hidden=false};$('pin').value=pin;
+ ask(pin?'Код уже вписан, осталось нажать «Играть».':'Введите код из окна программы на компьютере.');
+ $('f').onsubmit=e=>{e.preventDefault();pin=$('pin').value.trim();full();connect()};
+ async function connect(){clearTimeout(timer);const old=pc;pc=null;old?.close();$('join').hidden=true;$('stat').textContent='Подключаюсь…';
+  const p=pc=new RTCPeerConnection();const ch=p.createDataChannel('input',{ordered:false,maxRetransmits:0});ch.binaryType='arraybuffer';
+  const again=()=>{if(p!=pc)return;dc=null;$('stat').textContent='Связь пропала, подключаюсь снова…';clearTimeout(timer);timer=setTimeout(connect,1500)};
+  ch.onopen=()=>{if(p==pc){dc=ch;$('stat').textContent='';send(true)}};ch.onclose=again;
+  ch.onmessage=e=>{const b=new Uint8Array(e.data);if(b.length&&p==pc)onState(b[0])};
+  p.onconnectionstatechange=()=>{if(p.connectionState=='failed')again()};
+  p.addTransceiver('video',{direction:'recvonly'});p.ontrack=e=>{e.receiver.jitterBufferTarget=0;$('v').srcObject=new MediaStream([e.track]);$('v').play().catch(()=>{})};
+  try{await p.setLocalDescription(await p.createOffer());
+   if(p.iceGatheringState!='complete')await Promise.race([new Promise(r=>p.onicegatheringstatechange=()=>p.iceGatheringState=='complete'&&r()),new Promise(r=>setTimeout(r,1500))]);
+   const r=await fetch('/offer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin,sdp:p.localDescription.sdp})});
+   if(p!=pc)return;
+   if(r.status==403||r.status==429){pc=null;p.close();$('stat').textContent='';return ask(r.status==403?'Код не подошёл. Проверьте его на компьютере.':'Слишком много попыток. Подождите минуту.')}
+   if(!r.ok)throw 0;await p.setRemoteDescription({type:'answer',sdp:await r.text()});
+   timer=setTimeout(()=>{if(p==pc&&ch.readyState!='open')again()},8000)}catch{again()}}
+}else{
+ // No PC: a small street to try the controls on.
+ $('v').hidden=true;const c=$('c');c.hidden=false;const g=c.getContext('2d');
+ const fit=()=>{const k=Math.min(devicePixelRatio||1,2);c.width=innerWidth*k;c.height=innerHeight*k};addEventListener('resize',fit);fit();
+ const P={x:60,y:40,a:0,z:0,vz:0},K={x:130,y:70,a:0,v:0};let cam=0,old=0,T=0,was=0,lx0=0,note='Проба без игры: левая половина экрана ходит, правая крутит камеру',noteT=8,shots=[],radio=0;
+ const N=['Радио: диско','Радио: рок','Радио: фанк'];
+ const h=(a,b)=>{const s=Math.sin(a*127.1+b*311.7)*43758.5;return s-Math.floor(s)};
+ const cols=['#b5523b','#d98a4e','#8c4a5a','#c9a36a','#6f5a78'],SZ=320,RD=110;
+ const solid=(x,y)=>{const u=((x%SZ)+SZ)%SZ,v=((y%SZ)+SZ)%SZ;return u>RD+26&&v>RD+26&&u<SZ-26&&v<SZ-26};
+ const say=t=>{note=t;noteT=2};
+ function tick(t){requestAnimationFrame(tick);const dt=Math.min(.05,(t-old)/1e3||0);old=t;T+=dt;noteT-=dt;
+  const m=buttons(),on=n=>m>>B[n]&1,hit=n=>on(n)&&!(was>>B[n]&1);
+  cam+=(S.lookX-lx0)*.0006;lx0=S.lookX;const sx=S.lx/127,sy=S.ly/127;
+  if(hit('Triangle')){if(vehicle){P.x=K.x-Math.sin(K.a)*28;P.y=K.y+Math.cos(K.a)*28;K.v=0;setVehicle(false)}else if(Math.hypot(P.x-K.x,P.y-K.y)<90)setVehicle(true);else say('Подойдите к оранжевой машине')}
+  if(hit('Circle'))shots.push({x:vehicle?K.x:P.x,y:vehicle?K.y:P.y,a:vehicle?K.a:P.a,t:.45});
+  if(hit('Up'))say(N[radio++%3]);if(hit('R2')||hit('L2'))say(vehicle?'Взгляд в сторону':'Другое оружие');if(hit('L3'))say(vehicle?'Би-бип':'Присел');
+  if(hit('Start'))say('Пауза');if(hit('Select'))say('Другой вид камеры');if(hit('Right'))say('Да');if(hit('Left'))say('Нет');if(hit('R3'))say('Подработка');
+  if(vehicle){K.v+=((on('Cross')?300:0)-(on('Square')?260:0))*dt;K.v*=Math.pow(on('R1')?.12:.55,dt);K.a+=sx*clamp(K.v/90,-1,1)*(on('R1')?3.6:2.2)*dt;
+   const nx=K.x+Math.cos(K.a)*K.v*dt,ny=K.y+Math.sin(K.a)*K.v*dt;if(solid(nx,ny))K.v*=-.35;else{K.x=nx;K.y=ny}
+   P.x=K.x;P.y=K.y;let d=K.a+Math.PI/2-cam;d=Math.atan2(Math.sin(d),Math.cos(d));cam+=d*Math.min(1,dt*2.2)}
+  else{const l=Math.hypot(sx,sy);if(l>.05){const a=Math.atan2(sy,sx)+cam,v=l*(on('Cross')?150:80)*(on('L3')?.4:1);if(!on('R1'))P.a=a;
+    const nx=P.x+Math.cos(a)*v*dt,ny=P.y+Math.sin(a)*v*dt;if(!solid(nx,P.y))P.x=nx;if(!solid(P.x,ny))P.y=ny}
+   if(on('R1'))P.a=cam-Math.PI/2;if(hit('Square')&&!P.z)P.vz=3.4;P.z=Math.max(0,P.z+P.vz*dt);P.vz=P.z?P.vz-11*dt:0}
+  was=m;
+  const W=c.width,H=c.height,z=Math.max(W,H)/620;g.setTransform(1,0,0,1,0,0);g.fillStyle='#4b3b41';g.fillRect(0,0,W,H);
+  g.translate(W/2,H*.52);g.scale(z,z);g.rotate(-cam);g.translate(-P.x,-P.y);
+  const i0=Math.floor(P.x/SZ),j0=Math.floor(P.y/SZ);
+  for(let i=i0-2;i<=i0+2;i++)for(let j=j0-2;j<=j0+2;j++){const X=i*SZ,Y=j*SZ;
+   g.fillStyle='#f3c98b';for(let q=RD+10;q<SZ;q+=36){g.fillRect(X+q,Y+RD/2-1.5,18,3);g.fillRect(X+RD/2-1.5,Y+q,3,18)}
+   g.fillStyle='#a88f86';g.fillRect(X+RD,Y+RD,SZ-RD,SZ-RD);
+   const bx=X+RD+26,by=Y+RD+26,bw=SZ-RD-52;g.fillStyle='#2c1f2699';g.beginPath();g.moveTo(bx,by+bw);g.lineTo(bx+26,by+bw+22);g.lineTo(bx+bw+26,by+bw+22);g.lineTo(bx+bw+26,by+22);g.lineTo(bx+bw,by);g.fill();
+   if(h(i,j)<.25){g.fillStyle='#7d8f4e';g.fillRect(bx,by,bw,bw);for(let q=0;q<5;q++){const tx=bx+20+h(i+q,j)*(bw-40),ty=by+20+h(i,j+q)*(bw-40);g.fillStyle='#4d6236';g.beginPath();g.arc(tx,ty,17,0,7);g.fill();g.fillStyle='#6f8a45';g.beginPath();g.arc(tx-4,ty-4,10,0,7);g.fill()}}
+   else{g.fillStyle=cols[Math.floor(h(j,i)*5)];g.fillRect(bx,by,bw,bw);g.fillStyle='#ffffff2e';g.fillRect(bx,by,bw,7);g.fillRect(bx,by,7,bw);g.fillStyle='#0000002e';g.fillRect(bx+bw*.55,by+bw*.2,bw*.25,bw*.2)}}
+  g.save();g.translate(K.x,K.y);g.rotate(K.a);g.fillStyle='#0005';g.fillRect(-23,-9,50,26);g.fillStyle='#ff8a2a';g.beginPath();g.roundRect(-25,-12,50,24,7);g.fill();g.fillStyle='#2b2430';g.fillRect(4,-9,9,18);g.fillRect(-17,-9,6,18);g.fillStyle='#ffb066';g.fillRect(-10,-9,13,18);g.fillStyle='#fff3c4';g.fillRect(22,-10,3,5);g.fillRect(22,5,3,5);if(vehicle&&on('Square')){g.fillStyle='#ff2b2b';g.fillRect(-26,-10,4,20)}g.restore();
+  if(!vehicle){const s=1+P.z*.5,d=on('L3')?.75:1;g.fillStyle='#0006';g.beginPath();g.arc(P.x+3+P.z*14,P.y+3+P.z*14,8,0,7);g.fill();g.save();g.translate(P.x,P.y);g.rotate(P.a);g.scale(s*d,s*d);g.fillStyle='#f6f1e4';g.beginPath();g.ellipse(0,0,6,10,0,0,7);g.fill();if(on('R1')){g.fillStyle='#6b4630';g.fillRect(4,3,10,3)}g.fillStyle='#6b4630';g.beginPath();g.arc(1,0,5,0,7);g.fill();g.restore();
+   if(on('R1')){const x=P.x+Math.cos(P.a)*90,y=P.y+Math.sin(P.a)*90;g.strokeStyle='#fff';g.lineWidth=1.5;g.beginPath();g.arc(x,y,7,0,7);g.stroke()}}
+  shots=shots.filter(s=>(s.t-=dt)>0);for(const s of shots){const d=(0.45-s.t)*500+16;g.fillStyle='#fff3a8';g.beginPath();g.arc(s.x+Math.cos(s.a)*d,s.y+Math.sin(s.a)*d,2.5,0,7);g.fill()}
+  const st=noteT>0?note:'';if($('stat').textContent!=st)$('stat').textContent=st;
+  window.__t={P,K,cam,vehicle}}
+ requestAnimationFrame(tick)}
+}</script></body></html>

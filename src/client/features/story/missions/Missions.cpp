@@ -52,6 +52,7 @@
 #include "shared/game/Game.h"
 #include "shared/game/Script.h"
 #include "shared/lib/core/Core.h"
+#include "shared/lib/phone/Phone.h"
 #include "shared/lib/memory/Memory.h"
 #include "shared/ui/chat/Chat.h"
 #include "shared/ui/input/Input.h"
@@ -4342,7 +4343,7 @@ void SkipVote(uint8_t who, bool yes) {
 bool __cdecl HookSkipButton() {
     bool down = g_origSkipButton();
     if (!Net().Online()) return down;
-    down = down && game::IsForeground();  // the game also says yes for a window in the background
+    down = down && (game::IsForeground() || phone::Plays());  // the game also says yes for a window in the background
     // a partner's cutscene of its own game (no copy of the host's: a school, a date): its own to skip, as offline. It
     // went to the host as a vote, which the host, in no cutscene, never answered.
     if (!Net().IsHost() && g_csState == 0) return down;

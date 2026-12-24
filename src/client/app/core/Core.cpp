@@ -31,6 +31,7 @@
 #include "shared/config/Config.h"
 #include "shared/game/Game.h"
 #include "shared/lib/memory/Memory.h"
+#include "shared/lib/phone/Phone.h"
 #include "shared/ui/chat/Chat.h"
 #include "shared/ui/input/Input.h"
 #include "shared/ui/renderer/Renderer.h"
@@ -178,13 +179,22 @@ int g_screenshotScale = 2;
 uint64_t g_screenshotAt = 0;
 bool g_interfaceHidden = false;  // F7
 
+void SendToPhone() {
+    uint32_t f = 0;
+    if (IsPlayerReady()) f |= phone::PLAYING | (game::FindPlayerPed(0)->InVehicle() ? phone::VEHICLE : 0);
+    if (game::MenuActive()) f |= phone::MENU;
+    if (Net().Online()) f |= phone::ONLINE;
+    phone::SetFlags(f);
+    phone::SendPicture();
+}
+
 void RenderOverlay() {
     auto& g = ui::Gfx();
     if (!g_screenshotPath.empty() && NowMs() >= g_screenshotAt) {  // before our overlay is drawn
         if (!g.SaveFrame(g_screenshotPath, g_screenshotScale)) LOGW("Screenshot %s failed", g_screenshotPath.c_str());
         g_screenshotPath.clear();
     }
-    if (!g.Begin()) return;
+    if (!g.Begin()) return SendToPhone();
     // a recording takes the game's picture alone: the modules still run (the cutscene partner is placed from here)
     bool clean = Cfg().cleanScreen;
     g.SetHidden(clean || g_interfaceHidden);
@@ -209,6 +219,7 @@ void RenderOverlay() {
         if (!g.SaveFrame(g_screenshotOverlayPath, g_screenshotScale)) LOGW("Screenshot %s failed", g_screenshotOverlayPath.c_str());
         g_screenshotOverlayPath.clear();
     }
+    SendToPhone();
 }
 
 bool g_overlayDrawn = false;  // by the game's own last 2D call this frame (DrawOverlayIfMissed clears it)
@@ -421,6 +432,14 @@ void CommonFrame() {
         auto& cfg = Cfg();
         if (cfg.wantsHost) flow::Host(cfg.loadSlot, (uint16_t)cfg.port, cfg.password);
         else flow::Join(cfg.host, (uint16_t)cfg.port, cfg.password);
+    }
+    // nobody sits at the phone's copy to press "Connect" again
+    static uint64_t idleSince = 0;
+    if (!phone::Plays() || g_pendingAutoConnect || flow::GetPhase() != flow::Phase::Idle || Net().Online()) {
+        idleSince = NowMs();
+    } else if (NowMs() - idleSince > 4000) {
+        idleSince = NowMs();
+        flow::Join(Cfg().host, (uint16_t)Cfg().port, Cfg().password);
     }
 
     // detect "game became playable" before this frame's messages: handled first, they made copies (trains, peds,
@@ -960,6 +979,7 @@ void Init(void* hModule) {
     // auto-connect (launcher / test setups) is performed on the first main-menu frame:
     // the user files directory and the network stack are not ready inside DllMain
     g_pendingAutoConnect = cfg.autoConnect;
+    phone::Start(cfg.phonePort, cfg.phoneRole, cfg.phoneWidth, cfg.phoneHeight);
     LOGI("Initialisation complete");
 }
 

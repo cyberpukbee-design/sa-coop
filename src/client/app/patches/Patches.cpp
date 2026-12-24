@@ -1,8 +1,10 @@
 #include "app/patches/Patches.h"
 #include "app/patches/MusicBuffer.h"
 
-#include <d3d9.h>
 #include <windows.h>
+#include <mmsystem.h>
+#include <d3d9.h>
+#include <dsound.h>
 #include <shlobj.h>
 #include <knownfolders.h>
 #include <tlhelp32.h>
@@ -10,6 +12,7 @@
 #include <algorithm>
 #include <cstring>
 #include <utility>
+#include <vector>
 
 #include "common/lib/log/Log.h"
 #include "common/lib/util/Util.h"
@@ -23,6 +26,7 @@
 #include "shared/game/Script.h"
 #include "shared/lib/core/Core.h"
 #include "shared/lib/memory/Memory.h"
+#include "shared/lib/phone/Phone.h"
 #include "shared/ui/input/Input.h"
 #include "shared/ui/renderer/Renderer.h"
 
@@ -52,6 +56,7 @@ using PadFn = void(__fastcall*)(void*, void*);
 PadFn g_origUpdateMouse = nullptr;
 bool g_buttonsWaitUp = false;  // a window let the mouse go: its buttons reach the game once they are let go
 void __fastcall HookUpdateMouse(void* self, void* edx) {
+    if (phone::Plays()) return phone::ApplyMouse();
     if (ui::In().MouseCaptured()) {
         g_buttonsWaitUp = true;
         if (ui::In().CursorFromGameMouse()) {  // exclusive fullscreen: our cursor moves by the game's reading of the mouse
@@ -89,7 +94,9 @@ using RsEventFn = int(__cdecl*)(int, void*);
 RsEventFn g_origIdleEvent = nullptr;
 int __cdecl HookIdleEvent(int event, void* param) {
     auto* dev = (IDirect3DDevice9*)game::D3DDevice();
-    if (dev && dev->TestCooperativeLevel() == D3DERR_DEVICELOST) param = nullptr;
+    HRESULT state = dev ? dev->TestCooperativeLevel() : D3D_OK;
+    if (state != D3D_OK) phone::DropSurfaces();
+    if (state == D3DERR_DEVICELOST) param = nullptr;
     return g_origIdleEvent(event, param);
 }
 
@@ -104,6 +111,12 @@ VoidFn g_origStartUserPause = nullptr;
 VoidFn g_origUpdatePads = nullptr;
 void __cdecl HookUpdatePads() {
     g_origUpdatePads();
+    if (phone::Plays()) {
+        phone::GiveFocusBack();
+        phone::ApplyPad();
+        core::PadAnswers();
+        return;
+    }
     if (ui::In().KeyboardCaptured()) {
         game::GetPad(0)->NewState = game::CControllerState{};
         return;
@@ -185,7 +198,9 @@ void AdjustWindow(HWND hwnd, int w, int h) {
     }
     if (x < work.left) x = work.left;
     if (y < work.top) y = work.top;
-    SetWindowPos(hwnd, HWND_NOTOPMOST, x, y, ww, wh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    // the phone's copy stays under the PC player's window and takes no keyboard from it
+    SetWindowPos(hwnd, phone::Plays() ? HWND_BOTTOM : HWND_NOTOPMOST, x, y, ww, wh,
+                 SWP_FRAMECHANGED | SWP_SHOWWINDOW | (phone::Plays() ? SWP_NOACTIVATE : 0));
 }
 
 // Picks the largest size with the requested aspect that fits into the work area together with the frame.
@@ -276,6 +291,48 @@ int __cdecl HookEngineStart() {
     int ok = g_origEngineStart();
     if (!ok) LOGE("Direct3D did not start (RwEngineStart): the game closes");
     return ok;
+}
+
+// ---------------------------------------------------------------- the phone's copy is silent on the PC
+// Both copies would play the same street twice through the same speakers. Its DirectSound buffers are held at silence, not
+// its line in Windows' mixer: Windows remembers that one by the exe, which is the PC player's too.
+using DSoundCreateFn = HRESULT(WINAPI*)(const GUID*, IDirectSound8**, IUnknown*);
+using CreateBufferFn = HRESULT(WINAPI*)(IDirectSound8*, const DSBUFFERDESC*, IDirectSoundBuffer**, IUnknown*);
+DSoundCreateFn g_origDSoundCreate = nullptr;
+CreateBufferFn g_origCreateBuffer = nullptr;
+
+using SetVolumeFn = HRESULT(WINAPI*)(IDirectSoundBuffer*, LONG);
+std::vector<std::pair<void**, SetVolumeFn>> g_volumeTables;  // one table for every buffer of a kind
+
+HRESULT WINAPI HookSetVolume(IDirectSoundBuffer* buffer, LONG) {
+    void** vt = *reinterpret_cast<void***>(buffer);
+    for (auto& [table, real] : g_volumeTables)
+        if (table == vt) return real(buffer, DSBVOLUME_MIN);
+    return DS_OK;
+}
+
+HRESULT WINAPI HookCreateBuffer(IDirectSound8* ds, const DSBUFFERDESC* desc, IDirectSoundBuffer** out, IUnknown* outer) {
+    HRESULT hr = g_origCreateBuffer(ds, desc, out, outer);
+    if (SUCCEEDED(hr) && out && *out && desc && (desc->dwFlags & DSBCAPS_CTRLVOLUME)) {
+        void** vt = *reinterpret_cast<void***>(*out);
+        if (vt[15] != (void*)&HookSetVolume) {  // IDirectSoundBuffer::SetVolume
+            g_volumeTables.reserve(8);
+            g_volumeTables.emplace_back(vt, (SetVolumeFn)vt[15]);  // before the swap: another thread may be setting one
+            mem::SwapVTable(vt, 15, (void*)&HookSetVolume);
+        }
+        (*out)->SetVolume(DSBVOLUME_MIN);  // a buffer starts at full volume
+    }
+    return hr;
+}
+
+HRESULT WINAPI HookDSoundCreate(const GUID* device, IDirectSound8** out, IUnknown* outer) {
+    HRESULT hr = g_origDSoundCreate(device, out, outer);
+    if (SUCCEEDED(hr) && out && *out && !g_origCreateBuffer) {
+        void** vt = *reinterpret_cast<void***>(*out);
+        g_origCreateBuffer = (CreateBufferFn)vt[3];  // IDirectSound8::CreateSoundBuffer
+        mem::SwapVTable(vt, 3, (void*)&HookCreateBuffer);
+    }
+    return hr;
 }
 
 // ---------------------------------------------------------------- windowed: fake desktop size
@@ -1280,6 +1337,7 @@ void Apply() {
     // heading was set from the stick every frame, still or not (the copy shook while crouched and aiming). Never.
     mem::Write(0x442020, retFalse, sizeof(retFalse));
 
+    if (cfg.phonePort > 0 && cfg.phoneRole == 1) HookExport(L"dsound.dll", "DirectSoundCreate8", &HookDSoundCreate, &g_origDSoundCreate);
     if (cfg.multiInstance) {
         mem::Write(0x7468E0, retFalse, sizeof(retFalse));  // IsAlreadyRunning -> false
         IsolateInstance();

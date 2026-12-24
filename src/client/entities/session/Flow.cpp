@@ -241,6 +241,8 @@ bool StartServerProcess(const std::wstring& worldPath, bool newGame) {
     std::wstring cmd = L"\"" + exe + L"\" --port " + std::to_wstring(g_port) + L" --data " +
                        Quoted(cfg.coopDir + Utf8ToWide(cfg.serverData)) + L" --name " + Quoted(Utf8ToWide(cfg.nickname)) +
                        L" --host " + Quoted(Utf8ToWide(cfg.nickname)) + L" --host-token " + Utf8ToWide(g_hostToken);
+    // both players are on this PC: SA-PHONE's own settings keep the server off the internet
+    if (cfg.phonePort > 0) cmd += L" --config " + Quoted(cfg.coopDir + L"phone-server.ini");
     if (!g_password.empty()) cmd += L" --password " + Quoted(Utf8ToWide(g_password));
     if (!worldPath.empty()) cmd += L" --world " + Quoted(worldPath);
     if (newGame) cmd += L" --new-game";

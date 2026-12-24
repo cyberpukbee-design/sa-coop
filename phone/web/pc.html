@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Игра вдвоём с телефоном</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box;min-width:0}
+body{margin:0;min-height:100vh;background:#2a1a1f;color:#fff3df;font:17px/1.5 "Segoe UI",system-ui,sans-serif;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr)}
+#qr{background:#ff9d3c;color:#22130a;display:grid;align-content:center;justify-items:center;gap:14px;padding:32px;text-align:center}
+#qr img{width:min(100%,360px);border-radius:14px;image-rendering:pixelated;background:#fff}
+#qr b{font-size:34px;letter-spacing:.08em;line-height:1}
+main{display:grid;align-content:center;gap:18px;padding:clamp(24px,5vw,72px)}
+h1{font-size:clamp(32px,4vw,48px);line-height:1.05;margin:0}h2{font-size:20px;margin:8px 0 0}p{margin:0;max-width:56ch}
+button,select{font:inherit;min-height:48px;border-radius:10px;border:2px solid #fff3df70;background:#40272d;color:inherit;padding:0 20px;cursor:pointer}
+button.go{background:#ff9d3c;color:#22130a;border:0;font-weight:700}button:disabled{opacity:.45;cursor:default}
+#btns{display:flex;flex-wrap:wrap;gap:10px}#problem{background:#b3261e;color:#fff;padding:12px 16px;border-radius:10px}#problem:empty{display:none}
+#state{display:grid;gap:4px;margin:0;padding:0;list-style:none}#state li::before{content:"○ "}#state li.ok::before{content:"✓ "}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+@media(max-width:760px){body{grid-template-columns:minmax(0,1fr)}}
+</style></head><body>
+<section id="qr"><img id="img" alt="QR-код с адресом игры"><div>Код, если спросит<br><b id="pin"></b></div><div id="url"></div><select id="net" aria-label="Сеть" hidden></select></section>
+<main><h1>Игра вдвоём с телефоном</h1>
+<p>Подключите телефон к той же сети Wi‑Fi, что и компьютер, наведите камеру на код и нажмите на телефоне «Играть».</p>
+<p id="problem" role="alert"></p>
+<h2>Запуск</h2><div id="btns"></div>
+<ul id="state"><li id="s1">Телефон подключён</li><li id="s2">Игра на ПК запущена</li><li id="s3">Второй игрок в мире</li></ul><p id="step" role="status"></p>
+<p>В новой игре начальную катсцену телефон смотрит вместе с вами. Второй игрок появится, когда CJ сядет на велосипед.</p></main>
+<script>{
+const $=i=>document.getElementById(i),q=location.search;let bad='';
+const btn=(t,slot,go)=>{const b=document.createElement('button');b.textContent=t;b.className=go?'go':'';b.onclick=async()=>{all(true);$('problem').textContent='';
+ try{const r=await(await fetch('/pc/start'+q,{method:'POST',body:JSON.stringify({slot})})).json();if(r.problem){$('problem').textContent=r.problem;all(false)}}catch{all(false)}};$('btns').append(b)};
+const all=d=>document.querySelectorAll('#btns button').forEach(b=>b.disabled=d);
+(async()=>{const i=await(await fetch('/pc/info'+q)).json();$('pin').textContent=i.pin;bad=i.problem;$('problem').textContent=bad;
+ const show=n=>{const a=i.addrs[n];$('img').src=a.qr;$('url').textContent=a.url};
+ if(i.addrs?.length){show(0);if(i.addrs.length>1){$('net').hidden=false;i.addrs.forEach((a,n)=>$('net').add(new Option('Адрес '+a.url,n)));$('net').onchange=()=>show(+$('net').value)}}
+ else $('url').textContent='Компьютер не подключён к сети';
+ btn('Новая игра',-1,true);for(const s of i.saves)btn(`Сохранение ${s.slot}, ${s.when}`,s.slot);if(bad)all(true)})();
+setInterval(async()=>{try{const s=await(await fetch('/pc/status'+q)).json();$('s1').classList.toggle('ok',s.phone);$('s2').classList.toggle('ok',s.pc);$('s3').classList.toggle('ok',s.copyPlays);
+ $('step').textContent=s.step;if(s.problem)$('problem').textContent=s.problem;if(!bad&&(s.problem||s.step=='Игра закрыта'))all(false)}catch{$('step').textContent='Программа SA-PHONE закрыта'}},1000)
+}</script></body></html>

@@ -80,6 +80,11 @@ bool ClientConfig::Load(const std::wstring& coopDirectory) {
     nameTags = ini.Get("game", "name_tags", "") == "2" ? TAGS_HEALTH : ini.GetBool("game", "name_tags", true) ? TAGS_ALL : TAGS_NONE;
     gps = ini.GetBool("game", "gps", gps);
 
+    phonePort = ini.GetInt("phone", "port", phonePort);
+    phoneRole = ini.GetInt("phone", "role", phoneRole);
+    phoneWidth = std::clamp(ini.GetInt("phone", "width", phoneWidth), 320, 1920);
+    phoneHeight = std::clamp(ini.GetInt("phone", "height", phoneHeight), 180, 1080);
+
     voiceEnabled = ini.GetBool("voice", "enabled", voiceEnabled);
     voiceKey = ini.GetInt("voice", "push_to_talk_key", voiceKey);
     voiceAlwaysOn = ini.GetBool("voice", "always_on", voiceAlwaysOn);
